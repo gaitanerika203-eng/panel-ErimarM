@@ -47,10 +47,10 @@ function sentJob(): array
     return json_decode($command->body(), true)['command']['job'];
 }
 
-test('the catalog has four hundred and fifty-six valid templates and every compose variable is provided', function () {
+test('the catalog has four hundred and fifty-seven valid templates and every compose variable is provided', function () {
     $templates = app(ServiceTemplateCatalog::class)->all();
 
-    expect($templates)->toHaveCount(456);
+    expect($templates)->toHaveCount(457);
 
     foreach ($templates as $template) {
         expect(in_array($template->category, ServiceTemplate::CATEGORIES, true))->toBeTrue();
@@ -837,4 +837,47 @@ test('both OrangePost deployment destinations use the same immutable upstream re
     $data = require resource_path('service-templates/orangepost.php');
     preg_match('#orangepost/tar.gz/([a-f0-9]{40})#', $data['files']['Dockerfile'], $revision);
     expect($data['cloudflare_url'])->toEndWith('/tree/'.$revision[1]);
+});
+
+
+test('ERIMAR Cycles is a pinned, private and persistent CPU render service', function () {
+    [$workspace, $machine, $url] = templateMachine();
+    $template = app(ServiceTemplateCatalog::class)->find('cycles-erimar');
+
+    expect($template)->not->toBeNull()
+        ->and($template->kind)->toBe(ServiceTemplate::KIND_COMPOSE)
+        ->and($template->port)->toBe(8781)
+        ->and($template->web)->toBeTrue()
+        ->and($template->health)->toBe('/healthz')
+        ->and($template->notesFor($machine))->toContain('172.17.0.1:8781', 'Authorization: Bearer')
+        ->and(implode(' ', $template->toPageProps()['setupWarnings']))->toContain('16 GB RAM', 'CPU-only', '.blend files');
+
+    $response = $this->actingAs($workspace->owner)->postJson($url, [
+        'template' => 'cycles-erimar',
+        'service' => 'erimar-cycles',
+    ])->assertAccepted();
+
+    $job = sentJob();
+    $compose = Yaml::parse($job['files']['compose.yaml']);
+    $service = $compose['services']['erimar-cycles'];
+
+    expect($job['repo'])->toBe('')
+        ->and($job['compose_file'])->toBe('compose.yaml')
+        ->and($job['port'])->toBe(8781)
+        ->and($job['health']['path'])->toBe('/healthz')
+        ->and($job['env']['ERIMAR_CYCLES_API_TOKEN'])->toHaveLength(64)
+        ->and($job['env']['ERIMAR_CYCLES_DEVICE'])->toBe('CPU')
+        ->and($response->json('generated.0.key'))->toBe('ERIMAR_CYCLES_API_TOKEN')
+        ->and($response->json('generated.0.value'))->toBe($job['env']['ERIMAR_CYCLES_API_TOKEN'])
+        ->and($service['build']['context'])->toBe('https://github.com/gaitanerika203-eng/cycles-Erimar.git#2fb038014f4aa397b3a59625329bf3a0f811b1bf')
+        ->and($service['build']['dockerfile'])->toBe('adapters/erimar-cycles-api/Dockerfile')
+        ->and($service['ports'])->toBe([
+            '127.0.0.1:${PORT}:8781',
+            '${DOCKER_BRIDGE}:${PORT}:8781',
+        ])
+        ->and($service['read_only'])->toBeTrue()
+        ->and($service['cap_drop'])->toBe(['ALL'])
+        ->and($service['volumes'])->toBe(['erimar-cycles-data:/var/lib/erimar-cycles'])
+        ->and($service['environment']['ERIMAR_CYCLES_API_TOKEN'])->toBe('${ERIMAR_CYCLES_API_TOKEN}')
+        ->and($job['files']['compose.yaml'])->not->toContain('0.0.0.0:${PORT}');
 });
