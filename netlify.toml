@@ -1,0 +1,4 @@
+[context.deploy-preview]
+  base = "deploy/ubuntu-observer"
+  command = "npm run build"
+  publish = "public"
